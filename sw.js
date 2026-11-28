@@ -1,7 +1,7 @@
-const CACHE = 'home-circuit-mapper-v3-1';
+const CACHE = 'home-circuit-mapper-v3-2';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
-  './src/app.js', './src/model.js', './src/storage.js',
+  './src/app.js?v=3-2', './src/model.js', './src/storage.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'
 ];
 
