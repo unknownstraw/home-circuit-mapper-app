@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#132a20">
+  <meta name="description" content="A private, offline-first home circuit and breaker panel mapper.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <title>Home Circuit Mapper</title>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand-mark" aria-hidden="true">CM</div>
+    <div class="brand-copy">
+      <h1>Home Circuit Mapper</h1>
+      <p id="home-name">Loading your local map…</p>
+    </div>
+    <!-- Activated by the beforeinstallprompt event in src/app.js. -->
+    <button id="install-button" class="quiet hidden" type="button">Install app</button>
+  </header>
+
+  <aside class="safety-note">
+    <strong>Documentation only.</strong> Turn power off and verify de-energization before opening equipment. Wire color does not prove function. This map is not a substitute for a qualified electrician.
+    Personal electrical data and photos are stored only on this device unless you export a backup.
+  </aside>
+
+  <main id="app" tabindex="-1"></main>
+
+  <nav class="bottom-nav" aria-label="Primary">
+    <button data-view="home" class="active"><span aria-hidden="true">⌂</span>Home</button>
+    <button data-view="panels"><span aria-hidden="true">▦</span>Panels</button>
+    <button data-view="wiring"><span aria-hidden="true">⌁</span>Wiring</button>
+    <button data-view="photos"><span aria-hidden="true">▧</span>Photos</button>
+    <button data-view="backup"><span aria-hidden="true">⇩</span>Backup</button>
+  </nav>
+
+  <dialog id="editor-dialog" aria-labelledby="dialog-title">
+    <form id="editor-form" method="dialog">
+      <header class="dialog-header">
+        <div><p class="eyebrow">Edit local record</p><h2 id="dialog-title">Editor</h2></div>
+        <button class="icon-button" type="button" data-action="close-dialog" aria-label="Close dialog">×</button>
+      </header>
+      <div id="dialog-body"></div>
+      <footer class="dialog-actions">
+        <button value="cancel" type="button" data-action="close-dialog">Cancel</button>
+        <button class="primary" value="save" type="submit">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
