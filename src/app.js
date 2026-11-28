@@ -188,7 +188,9 @@ function field(label, name, value = '', options = {}) {
 }
 
 function showDialog(kind, title, body, context = {}) {
-  dialogContext = { kind, ...context }; dialogTitle.textContent = title; dialogBody.innerHTML = `<div class="form-grid">${body}</div>`; dialog.showModal();
+  dialogContext = { kind, ...context }; dialogTitle.textContent = title; dialogBody.innerHTML = `<div class="form-grid">${body}</div>`;
+  dialogForm.querySelector('button[type="submit"]').disabled = false;
+  dialog.showModal();
 }
 
 function openHomeEditor() {

@@ -333,6 +333,10 @@ export function validateProject(project) {
   if (!project.home || typeof project.home.id !== 'string' || typeof project.home.name !== 'string') errors.push('Home record is missing.');
   for (const key of ['panels', 'circuits', 'rooms', 'boxes', 'devices', 'cables']) if (!Array.isArray(project[key])) errors.push(`${key} must be an array.`);
   if (errors.length) return { ok: false, errors };
+  for (const key of ['panels', 'circuits', 'rooms', 'boxes', 'devices', 'cables']) {
+    const ids = project[key].map(item => item?.id);
+    if (new Set(ids).size !== ids.length) errors.push(`${key} IDs must be unique.`);
+  }
   const circuitIds = new Set(project.circuits.map(item => item.id));
   const panelIds = new Set(project.panels.map(item => item.id));
   const breakerIds = new Set();
