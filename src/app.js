@@ -1,7 +1,8 @@
 import {
-  addBox, addCable, addCircuit, addPanel, breakerForPosition, createProject,
-  deleteBox, deleteBreaker, deleteCable, deleteCircuit, deletePanel, occupiedPositions,
-  placeBreaker, updateBox, updateCable, updateCircuit, updatePanel
+  addBox, addCable, addCircuit, addDevice, addPanel, addRoom,
+  breakerForPosition, breakerLocationsForCircuit, createProject,
+  deleteBox, deleteBreaker, deleteCable, deleteCircuit, deleteDevice, deletePanel, deleteRoom,
+  occupiedPositions, placeBreaker, updateBox, updateCable, updateCircuit, updateDevice, updatePanel, updateRoom
 } from './model.js';
 import {
   clearDeviceData, createBackup, deletePhoto, listPhotos, loadProject,
@@ -54,6 +55,14 @@ function viewHeader(eyebrow, title, copy, action = '') {
 function circuitName(id) { return project.circuits.find(item => item.id === id)?.name || 'Unassigned'; }
 function panelName(id) { return project.panels.find(item => item.id === id)?.name || 'Unknown panel'; }
 function boxName(id) { return project.boxes.find(item => item.id === id)?.name || 'Unknown end'; }
+function roomName(id) { return project.rooms.find(item => item.id === id)?.name || 'Unassigned room'; }
+function deviceName(id) { return project.devices.find(item => item.id === id)?.name || 'Unknown device'; }
+
+function breakerLocationText(circuitId) {
+  if (!circuitId) return 'No circuit assigned';
+  const locations = breakerLocationsForCircuit(project, circuitId);
+  return locations.length ? locations.map(location => `${location.panelName} · ${location.positions.join(' & ')}`).join(', ') : 'Breaker not linked';
+}
 
 function breakerLabel(breaker) {
   const names = breaker.circuitIds.map(circuitName);
@@ -68,7 +77,7 @@ function renderHome() {
       <article class="card stat"><strong>${project.circuits.length}</strong><span>documented circuits</span></article>
       <article class="card stat"><strong>${project.panels.length}</strong><span>panels · ${subpanels} subpanel${subpanels === 1 ? '' : 's'}</span></article>
       <article class="card stat"><strong>${linked}</strong><span>circuits linked to breakers</span></article>
-      <article class="card stat"><strong>${photos.length}</strong><span>local reference photos</span></article>
+      <article class="card stat"><strong>${project.devices.length}</strong><span>mapped devices in ${project.rooms.length} room${project.rooms.length === 1 ? '' : 's'}</span></article>
     </section>
     <section class="two-col">
       <article class="card">
@@ -77,6 +86,39 @@ function renderHome() {
       </article>
       <aside class="card privacy"><strong>Stored only on this device</strong><p class="small muted">There is no account, cloud database, or analytics. Use Backup to move or safeguard your map. Browser data can be lost if site storage is cleared.</p><button data-view-jump="backup">Open backup & storage</button></aside>
     </section>`;
+}
+
+function deviceRow(device) {
+  const controlledNames = device.controlledDeviceIds.map(deviceName);
+  const controlledBy = project.devices.filter(item => item.controlledDeviceIds.includes(device.id)).map(item => item.name);
+  const section = device.section && device.section !== 'Whole device' ? ` · ${device.section}` : '';
+  return `<div class="device-row">
+    <div class="grow"><button class="link" data-action="edit-device" data-id="${device.id}">${escapeHtml(device.name)}</button><div class="small muted">${escapeHtml(device.type)}${escapeHtml(section)}</div></div>
+    <div class="device-path"><span>${escapeHtml(circuitName(device.circuitId))}</span><strong>${escapeHtml(breakerLocationText(device.circuitId))}</strong></div>
+    ${controlledNames.length ? `<div class="small relationship"><b>Controls:</b> ${escapeHtml(controlledNames.join(', '))}</div>` : ''}
+    ${controlledBy.length ? `<div class="small relationship"><b>Controlled by:</b> ${escapeHtml(controlledBy.join(', '))}</div>` : ''}
+  </div>`;
+}
+
+function roomCard(room) {
+  const boxes = project.boxes.filter(box => (room ? box.roomId === room.id : !box.roomId));
+  const title = room?.name || 'Unassigned boxes';
+  const meta = room ? [room.floor, `${boxes.length} box${boxes.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · ') : 'Assign these boxes to a room when ready';
+  return `<article class="card room-card">
+    <div class="row"><div class="grow"><p class="eyebrow">${room ? 'Room' : 'Needs a room'}</p><h3>${escapeHtml(title)}</h3><p class="small muted">${escapeHtml(meta)}</p></div>
+    ${room ? `<button data-action="edit-room" data-id="${room.id}">Room details</button><button data-action="add-box" data-room-id="${room.id}">Add box</button>` : '<button data-action="add-box">Add box</button>'}</div>
+    <div class="box-stack">${boxes.length ? boxes.map(box => {
+      const devices = project.devices.filter(device => device.boxId === box.id);
+      return `<section class="box-group"><div class="row box-heading"><div class="grow"><button class="link" data-action="edit-box" data-id="${box.id}">${escapeHtml(box.name)}</button><div class="small muted">${escapeHtml(box.location || 'Location not noted')} · ${devices.length} device${devices.length === 1 ? '' : 's'}</div></div><button data-action="add-device" data-box-id="${box.id}">Add device</button></div><div class="device-list">${devices.length ? devices.map(deviceRow).join('') : '<div class="small muted">No devices in this box yet.</div>'}</div></section>`;
+    }).join('') : '<div class="empty">No boxes in this room yet.</div>'}</div>
+  </article>`;
+}
+
+function renderRooms() {
+  const cards = project.rooms.map(roomCard);
+  if (project.boxes.some(box => !box.roomId)) cards.push(roomCard(null));
+  return `${viewHeader('Room directory', 'Rooms, boxes & devices', 'Open a room to trace any switch, outlet, light, or other device to its circuit and breaker.', '<button class="primary" data-action="add-room">Add room</button><button data-action="add-box">Add box</button>')}
+    <section class="room-grid">${cards.join('') || '<div class="empty">Add your first room, then add its physical boxes and devices.</div>'}</section>`;
 }
 
 function renderPanels() {
@@ -112,7 +154,7 @@ function wiringDiagram() {
 
 function renderWiring() {
   return `${viewHeader('Existing wiring', 'Boxes, cables & conductors', 'Record only what you observe. Conductor colors do not establish electrical function.', '<button class="primary" data-action="add-box">Add box</button><button data-action="add-cable">Add cable</button>')}${wiringDiagram()}
-  <section class="two-col" style="margin-top:16px"><article class="card"><p class="eyebrow">Boxes & devices</p><div class="list">${project.boxes.length ? project.boxes.map(box => `<div class="list-item row"><div class="grow"><button class="link" data-action="edit-box" data-id="${box.id}">${escapeHtml(box.name)}</button><div class="small muted">${escapeHtml(box.type)}${box.location ? ` · ${escapeHtml(box.location)}` : ''}</div></div><span class="tag">${project.cables.filter(cable => cable.fromBoxId === box.id || cable.toBoxId === box.id).length} cables</span></div>`).join('') : '<div class="empty">No boxes entered.</div>'}</div></article>
+  <section class="two-col" style="margin-top:16px"><article class="card"><p class="eyebrow">Physical boxes</p><div class="list">${project.boxes.length ? project.boxes.map(box => `<div class="list-item row"><div class="grow"><button class="link" data-action="edit-box" data-id="${box.id}">${escapeHtml(box.name)}</button><div class="small muted">${escapeHtml(roomName(box.roomId))}${box.location ? ` · ${escapeHtml(box.location)}` : ''}</div></div><span class="tag">${project.devices.filter(device => device.boxId === box.id).length} devices · ${project.cables.filter(cable => cable.fromBoxId === box.id || cable.toBoxId === box.id).length} cables</span></div>`).join('') : '<div class="empty">No boxes entered.</div>'}</div></article>
   <article class="card"><p class="eyebrow">Cable paths</p><div class="list">${project.cables.length ? project.cables.map(cable => `<div class="list-item"><div class="row"><button class="link grow" data-action="edit-cable" data-id="${cable.id}">${escapeHtml(cable.name)}</button><span class="tag">${cable.verified ? 'Confirmed' : 'Unverified'}</span></div><div class="small muted">${escapeHtml(boxName(cable.fromBoxId))} ↔ ${escapeHtml(boxName(cable.toBoxId))}</div><div class="small muted">${cable.conductors.map(conductor => `${escapeHtml(conductor.color)}: ${escapeHtml(conductor.from || '?')} → ${escapeHtml(conductor.to || '?')}`).join(' · ')}</div></div>`).join('') : '<div class="empty">No cables entered.</div>'}</div></article></section>`;
 }
 
@@ -120,7 +162,7 @@ function renderPhotos() {
   for (const url of photoUrls) URL.revokeObjectURL(url); photoUrls = [];
   const cards = photos.map(photo => { const url = URL.createObjectURL(photo.blob); photoUrls.push(url); return `<figure class="card photo"><img src="${url}" alt="${escapeHtml(photo.caption || photo.name || 'Electrical reference photo')}"><figcaption><p><strong>${escapeHtml(photo.caption || photo.name || 'Reference photo')}</strong></p><p class="small muted">Linked to ${escapeHtml(photo.entityType || 'home')} · stored locally</p><button class="danger" data-action="delete-photo" data-id="${photo.id}">Delete photo</button></figcaption></figure>`; }).join('');
   return `${viewHeader('Local attachments', 'Reference photos', 'Images stay in this browser and are included only when you export a backup.')}
-    <form id="photo-form" class="card form-grid"><label>Photo<input id="photo-file" type="file" accept="image/*" capture="environment" required></label><label>Caption<input id="photo-caption" placeholder="Main panel directory"></label><label>Link type<select id="photo-type"><option value="home">Home</option><option value="panel">Panel</option><option value="circuit">Circuit</option><option value="box">Box</option><option value="cable">Cable</option></select></label><label>Link record<select id="photo-entity"><option value="${project.home.id}">${escapeHtml(project.home.name)}</option></select></label><div class="field-wide"><button class="primary" type="submit">Save photo on this device</button></div></form>
+    <form id="photo-form" class="card form-grid"><label>Photo<input id="photo-file" type="file" accept="image/*" capture="environment" required></label><label>Caption<input id="photo-caption" placeholder="Main panel directory"></label><label>Link type<select id="photo-type"><option value="home">Home</option><option value="room">Room</option><option value="panel">Panel</option><option value="circuit">Circuit</option><option value="box">Box</option><option value="device">Device</option><option value="cable">Cable</option></select></label><label>Link record<select id="photo-entity"><option value="${project.home.id}">${escapeHtml(project.home.name)}</option></select></label><div class="field-wide"><button class="primary" type="submit">Save photo on this device</button></div></form>
     <section class="photo-grid" style="margin-top:16px">${cards || '<div class="empty">No photos attached yet.</div>'}</section>`;
 }
 
@@ -135,7 +177,7 @@ function renderBackup() {
 function render() {
   document.querySelector('#home-name').textContent = project.home.name;
   document.querySelectorAll('.bottom-nav button').forEach(button => button.classList.toggle('active', button.dataset.view === currentView));
-  app.innerHTML = ({ home: renderHome, panels: renderPanels, wiring: renderWiring, photos: renderPhotos, backup: renderBackup })[currentView]();
+  app.innerHTML = ({ home: renderHome, rooms: renderRooms, panels: renderPanels, wiring: renderWiring, photos: renderPhotos, backup: renderBackup })[currentView]();
   if (currentView === 'photos') bindPhotoForm();
 }
 
@@ -167,12 +209,56 @@ function openPanelEditor(panelId) {
 function openBreakerEditor(position, breakerId) {
   const panel = project.panels.find(item => item.id === selectedPanelId); const breaker = panel.breakers.find(item => item.id === breakerId);
   const childPanels = project.panels.filter(item => item.id !== panel.id && (!item.parentPanelId || item.parentPanelId === panel.id));
-  showDialog('breaker', breaker ? 'Edit breaker' : `Add breaker at ${position}`, `${field('Starting position', 'position', breaker?.position || position, { type: 'number', min: 1, max: panel.spaces })}<label>Breaker type<select name="breakerType"><option value="single" ${breaker && !breaker.tandem && breaker.poles === 1 ? 'selected' : ''}>Single-pole</option><option value="tandem" ${breaker?.tandem ? 'selected' : ''}>Tandem / half-size pair</option><option value="double" ${breaker?.poles === 2 ? 'selected' : ''}>Two-pole</option><option value="triple" ${breaker?.poles === 3 ? 'selected' : ''}>Three-pole</option></select></label>${field('Amp rating', 'ampRating', breaker?.ampRating, { placeholder: '20 A' })}${field('Directory label', 'label', breaker?.label)}<label>Circuit A<select name="circuitA">${optionList(project.circuits, breaker?.circuitIds[0], 'Unassigned / spare')}</select></label><label>Circuit B (tandem only)<select name="circuitB">${optionList(project.circuits, breaker?.circuitIds[1], 'None')}</select></label><label>Feeds subpanel<select name="feedsPanelId">${optionList(childPanels, breaker?.feedsPanelId, 'No subpanel')}</select></label>${field('Manufacturer / series', 'manufacturer', breaker?.manufacturer)}${field('Notes', 'notes', breaker?.notes, { type: 'textarea', wide: true })}${breaker ? `<div class="field-wide"><button type="button" class="danger" data-action="delete-breaker" data-id="${breaker.id}">Delete breaker</button></div>` : ''}`, { panelId: panel.id, breakerId: breaker?.id });
+  const selectedType = breaker?.tandem ? 'tandem' : breaker?.poles === 2 ? 'double' : breaker?.poles === 3 ? 'triple' : 'single';
+  showDialog('breaker', breaker ? 'Edit breaker' : `Add breaker at ${position}`, `${field('Starting position', 'position', breaker?.position || position, { type: 'number', min: 1, max: panel.spaces })}<fieldset class="field-wide breaker-type-choices"><legend>Breaker type</legend>
+    <label class="breaker-type-card"><input type="radio" name="breakerType" value="single" ${selectedType === 'single' ? 'checked' : ''}><span><b>Single</b><small>One standard position</small></span></label>
+    <label class="breaker-type-card"><input type="radio" name="breakerType" value="tandem" ${selectedType === 'tandem' ? 'checked' : ''}><span><b>Tandem</b><small>Two circuits in one position</small></span></label>
+    <label class="breaker-type-card"><input type="radio" name="breakerType" value="double" ${selectedType === 'double' ? 'checked' : ''}><span><b>2-pole</b><small>Two same-column positions</small></span></label>
+    <label class="breaker-type-card"><input type="radio" name="breakerType" value="triple" ${selectedType === 'triple' ? 'checked' : ''}><span><b>3-pole</b><small>Three same-column positions</small></span></label>
+  </fieldset><div id="breaker-position-preview" class="field-wide breaker-preview" role="status"></div>${field('Amp rating', 'ampRating', breaker?.ampRating, { placeholder: '20 A' })}${field('Directory label', 'label', breaker?.label)}<label>Circuit A<select name="circuitA">${optionList(project.circuits, breaker?.circuitIds[0], 'Unassigned / spare')}</select></label><label>Circuit B (tandem only)<select name="circuitB">${optionList(project.circuits, breaker?.circuitIds[1], 'None')}</select></label><label>Feeds subpanel<select name="feedsPanelId">${optionList(childPanels, breaker?.feedsPanelId, 'No subpanel')}</select></label>${field('Manufacturer / series', 'manufacturer', breaker?.manufacturer)}${field('Notes', 'notes', breaker?.notes, { type: 'textarea', wide: true })}${breaker ? `<div class="field-wide"><button type="button" class="danger" data-action="delete-breaker" data-id="${breaker.id}">Delete breaker</button></div>` : ''}`, { panelId: panel.id, breakerId: breaker?.id });
+  dialogForm.querySelector('[name="position"]').addEventListener('input', updateBreakerPreview);
+  dialogForm.querySelectorAll('[name="breakerType"]').forEach(input => input.addEventListener('change', updateBreakerPreview));
+  updateBreakerPreview();
+}
+
+function updateBreakerPreview() {
+  if (dialogContext?.kind !== 'breaker') return;
+  const panel = project.panels.find(item => item.id === dialogContext.panelId);
+  const position = Number(dialogForm.querySelector('[name="position"]')?.value);
+  const type = dialogForm.querySelector('[name="breakerType"]:checked')?.value || 'single';
+  const poles = type === 'double' ? 2 : type === 'triple' ? 3 : 1;
+  const positions = Array.from({ length: poles }, (_, index) => position + index * 2);
+  const preview = dialogForm.querySelector('#breaker-position-preview');
+  const submit = dialogForm.querySelector('button[type="submit"]');
+  const circuitB = dialogForm.querySelector('[name="circuitB"]');
+  if (circuitB) circuitB.disabled = type !== 'tandem';
+  const invalid = !Number.isInteger(position) || position < 1 || positions.some(value => value > panel.spaces);
+  preview.classList.toggle('invalid', invalid);
+  submit.disabled = invalid;
+  if (!Number.isInteger(position) || position < 1) preview.textContent = 'Choose a valid starting position.';
+  else if (invalid) preview.textContent = `Cannot use positions ${positions.join(' and ')}; this panel ends at ${panel.spaces}.`;
+  else preview.textContent = `${positions.length === 1 ? 'Uses position' : 'Uses positions'} ${positions.join(' and ')}${type === 'tandem' ? ' (two half-size circuits share it)' : ''}.`;
 }
 
 function openBoxEditor(boxId) {
   const box = project.boxes.find(item => item.id === boxId);
-  showDialog('box', box ? 'Edit box or device' : 'Add box or device', `${field('Name', 'name', box?.name, { placeholder: 'Kitchen 3-way switch' })}<label>Type<select name="type">${['Unknown', 'Single-pole switch', '3-way switch', '4-way switch', 'Smart switch', 'Receptacle', 'Light fixture', 'Junction box', 'Feed / panel', 'Other / multi-gang'].map(type => `<option ${type === box?.type ? 'selected' : ''}>${type}</option>`).join('')}</select></label>${field('Location', 'location', box?.location)}<label>Related circuit<select name="circuitId">${optionList(project.circuits, box?.circuitId, 'Unassigned')}</select></label>${field('Devices, screw markings, splice IDs, observations', 'notes', box?.notes, { type: 'textarea', wide: true })}${box ? `<div class="field-wide"><button type="button" class="danger" data-action="delete-box" data-id="${box.id}">Delete box</button></div>` : ''}`, { boxId });
+  const roomId = box?.roomId || dialogContext?.roomId || null;
+  showDialog('box', box ? 'Edit physical box' : 'Add physical box', `${field('Box name', 'name', box?.name, { placeholder: 'Kitchen entry 3-gang' })}<label>Room<select name="roomId">${optionList(project.rooms, roomId, 'Unassigned room')}</select></label>${field('Location in room', 'location', box?.location, { placeholder: 'Wall beside back door' })}${field('Box, splice, or wiring notes', 'notes', box?.notes, { type: 'textarea', wide: true })}${box ? `<div class="field-wide"><button type="button" class="danger" data-action="delete-box" data-id="${box.id}">Delete box and contained devices</button></div>` : ''}`, { boxId, roomId });
+}
+
+function openRoomEditor(roomId) {
+  const room = project.rooms.find(item => item.id === roomId);
+  showDialog('room', room ? 'Room details' : 'Add room', `${field('Room name', 'name', room?.name, { placeholder: 'Kitchen' })}${field('Floor / level', 'floor', room?.floor, { placeholder: 'First floor' })}${field('Notes', 'notes', room?.notes, { type: 'textarea', wide: true })}${room ? `<div class="field-wide"><button type="button" class="danger" data-action="delete-room" data-id="${room.id}">Delete room</button><p class="small muted">Its boxes and devices will remain under Unassigned boxes.</p></div>` : ''}`, { roomId });
+}
+
+function openDeviceEditor(deviceId, boxId) {
+  const device = project.devices.find(item => item.id === deviceId);
+  const selectedBoxId = device?.boxId || boxId;
+  const types = ['Switch', 'Dimmer', 'Receptacle', 'Light fixture', 'Fan', 'Smart device', 'Appliance', 'Other'];
+  const sections = ['Whole device', 'Top', 'Bottom'];
+  const candidates = project.devices.filter(item => item.id !== deviceId);
+  const controls = candidates.length ? candidates.map(item => `<label class="check-row"><input type="checkbox" name="controlledDeviceIds" value="${item.id}" ${device?.controlledDeviceIds.includes(item.id) ? 'checked' : ''}><span>${escapeHtml(item.name)} <small>${escapeHtml(boxName(item.boxId))}</small></span></label>`).join('') : '<p class="small muted">Add another device before creating a control link.</p>';
+  showDialog('device', device ? 'Edit device' : 'Add device', `${field('Device name', 'name', device?.name, { placeholder: 'Island pendant switch' })}<label>Type<select name="type">${types.map(type => `<option ${type === device?.type ? 'selected' : ''}>${type}</option>`).join('')}</select></label><label>Physical box<select name="boxId">${optionList(project.boxes, selectedBoxId, 'Choose a box')}</select></label><label>Receptacle section<select name="section">${sections.map(section => `<option ${section === (device?.section || 'Whole device') ? 'selected' : ''}>${section}</option>`).join('')}</select></label><label>Related circuit<select name="circuitId">${optionList(project.circuits, device?.circuitId, 'Unassigned')}</select></label><fieldset class="field-wide control-links"><legend>Devices this switch controls</legend>${controls}</fieldset>${field('Device, terminal, or function notes', 'notes', device?.notes, { type: 'textarea', wide: true })}${device ? `<div class="field-wide"><button type="button" class="danger" data-action="delete-device" data-id="${device.id}">Delete device</button></div>` : ''}`, { deviceId, boxId: selectedBoxId });
 }
 
 function openCableEditor(cableId) {
@@ -183,7 +269,7 @@ function openCableEditor(cableId) {
 }
 
 async function submitDialog(event) {
-  event.preventDefault(); const data = Object.fromEntries(new FormData(dialogForm)); const context = dialogContext;
+  event.preventDefault(); const formData = new FormData(dialogForm); const data = Object.fromEntries(formData); const context = dialogContext;
   try {
     if (context.kind === 'home') {
       const next = structuredClone(project); Object.assign(next.home, { name: data.name.trim() || 'My Home', address: data.address.trim(), notes: data.notes.trim() }); await persist(next, 'Home details saved.');
@@ -200,8 +286,14 @@ async function submitDialog(event) {
       const type = types[data.breakerType]; const circuitIds = [data.circuitA, ...(type.tandem ? [data.circuitB] : [])].filter(Boolean);
       await persist(placeBreaker(project, context.panelId, { id: context.breakerId, position: Number(data.position), ...type, circuitIds, feedsPanelId: data.feedsPanelId || null, ampRating: data.ampRating, label: data.label, manufacturer: data.manufacturer, notes: data.notes }), 'Breaker map saved.');
     } else if (context.kind === 'box') {
-      const values = { name: data.name, type: data.type, location: data.location, circuitId: data.circuitId || null, notes: data.notes };
+      const values = { name: data.name, location: data.location, roomId: data.roomId || null, notes: data.notes };
       await persist(context.boxId ? updateBox(project, context.boxId, values) : addBox(project, values), 'Box saved.');
+    } else if (context.kind === 'room') {
+      const values = { name: data.name, floor: data.floor, notes: data.notes };
+      await persist(context.roomId ? updateRoom(project, context.roomId, values) : addRoom(project, values), 'Room saved.');
+    } else if (context.kind === 'device') {
+      const values = { name: data.name, type: data.type, boxId: data.boxId, section: data.section, circuitId: data.circuitId || null, controlledDeviceIds: formData.getAll('controlledDeviceIds'), notes: data.notes };
+      await persist(context.deviceId ? updateDevice(project, context.deviceId, values) : addDevice(project, values), 'Device saved.');
     } else if (context.kind === 'cable') {
       if (data.fromBoxId && data.fromBoxId === data.toBoxId) throw new Error('Choose different boxes for the cable ends.');
       const colors = ['Black', 'White', 'Red', 'Bare / Ground']; const conductors = colors.map((color, index) => ({ color, from: data[`from${index}`] || '', to: data[`to${index}`] || '' })).filter(item => item.color !== 'Red' || item.from || item.to || /\/3/.test(data.cableType));
@@ -214,7 +306,7 @@ async function submitDialog(event) {
 
 function updatePhotoEntityOptions() {
   const type = document.querySelector('#photo-type').value; const select = document.querySelector('#photo-entity');
-  const records = type === 'home' ? [project.home] : type === 'panel' ? project.panels : type === 'circuit' ? project.circuits : type === 'box' ? project.boxes : project.cables;
+  const records = type === 'home' ? [project.home] : type === 'room' ? project.rooms : type === 'panel' ? project.panels : type === 'circuit' ? project.circuits : type === 'box' ? project.boxes : type === 'device' ? project.devices : project.cables;
   select.innerHTML = records.length ? records.map(record => `<option value="${record.id}">${escapeHtml(record.name)}</option>`).join('') : '<option value="">No records available</option>';
 }
 
@@ -242,8 +334,12 @@ document.addEventListener('click', async event => {
   if (action === 'add-panel') return openPanelEditor();
   if (action === 'edit-panel') return openPanelEditor(id);
   if (action === 'edit-breaker') return openBreakerEditor(Number(button.dataset.position), button.dataset.breakerId);
-  if (action === 'add-box') return openBoxEditor();
+  if (action === 'add-room') return openRoomEditor();
+  if (action === 'edit-room') return openRoomEditor(id);
+  if (action === 'add-box') { dialogContext = { roomId: button.dataset.roomId || null }; return openBoxEditor(); }
   if (action === 'edit-box') return openBoxEditor(id);
+  if (action === 'add-device') return openDeviceEditor(null, button.dataset.boxId);
+  if (action === 'edit-device') return openDeviceEditor(id);
   if (action === 'add-cable') return openCableEditor();
   if (action === 'edit-cable') return openCableEditor(id);
   if (action === 'print') return window.print();
@@ -251,7 +347,9 @@ document.addEventListener('click', async event => {
     if (action === 'delete-circuit' && confirm('Delete this circuit? Breaker links will be cleared.')) { await persist(deleteCircuit(project, id), 'Circuit deleted.'); dialog.close(); }
     if (action === 'delete-panel' && confirm('Delete this panel and its breakers? Child panels will become standalone.')) { await persist(deletePanel(project, id), 'Panel deleted.'); selectedPanelId = project.panels[0]?.id; dialog.close(); }
     if (action === 'delete-breaker' && confirm('Delete this breaker mapping?')) { await persist(deleteBreaker(project, dialogContext.panelId, id), 'Breaker deleted.'); dialog.close(); }
-    if (action === 'delete-box' && confirm('Delete this box and every cable connected to it?')) { await persist(deleteBox(project, id), 'Box deleted.'); dialog.close(); }
+    if (action === 'delete-room' && confirm('Delete this room? Its boxes and devices will remain unassigned.')) { await persist(deleteRoom(project, id), 'Room deleted.'); dialog.close(); }
+    if (action === 'delete-box' && confirm('Delete this box, its devices, and every cable connected to it?')) { await persist(deleteBox(project, id), 'Box deleted.'); dialog.close(); }
+    if (action === 'delete-device' && confirm('Delete this device? Control links to it will be cleared.')) { await persist(deleteDevice(project, id), 'Device deleted.'); dialog.close(); }
     if (action === 'delete-cable' && confirm('Delete this cable and its conductor records?')) { await persist(deleteCable(project, id), 'Cable deleted.'); dialog.close(); }
     if (action === 'delete-photo' && confirm('Delete this local photo?')) { await deletePhoto(id); photos = await listPhotos(); render(); toast('Photo deleted.'); }
     if (action === 'download-backup') {

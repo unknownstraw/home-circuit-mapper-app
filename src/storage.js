@@ -1,4 +1,4 @@
-import { SCHEMA_VERSION, validateProject } from './model.js';
+import { migrateProject, SCHEMA_VERSION, validateProject } from './model.js';
 
 const DB_NAME = 'home-circuit-mapper';
 const DB_VERSION = 1;
@@ -19,12 +19,14 @@ export function parseBackupDocument(json) {
   catch { throw new Error('Backup is not valid JSON.'); }
   if (document?.app !== 'home-circuit-mapper') throw new Error('This is not a Home Circuit Mapper backup.');
   if (Number(document.schemaVersion) > SCHEMA_VERSION) throw new Error('This backup was created by a newer version of the app.');
-  if (document.schemaVersion !== SCHEMA_VERSION) throw new Error('This backup version is not supported.');
-  const validation = validateProject(document.project);
+  let project;
+  try { project = migrateProject(document.project); }
+  catch (error) { throw new Error(`Invalid project in backup: ${error.message.replace(/^Invalid project:\s*/, '')}`); }
+  const validation = validateProject(project);
   if (!validation.ok) throw new Error(`Invalid project in backup: ${validation.errors[0]}`);
   if (!Array.isArray(document.photos)) throw new Error('Backup photo list is invalid.');
   for (const photo of document.photos) if (!photo.id || !/^data:image\//.test(photo.dataUrl || '')) throw new Error('Backup contains an invalid photo.');
-  return { project: document.project, photos: document.photos };
+  return { project, photos: document.photos };
 }
 
 function requestResult(request) {
@@ -65,7 +67,10 @@ async function transaction(storeName, mode, operation) {
   } finally { db.close(); }
 }
 
-export const loadProject = () => transaction('projects', 'readonly', store => requestResult(store.get(PROJECT_KEY)));
+export const loadProject = async () => {
+  const project = await transaction('projects', 'readonly', store => requestResult(store.get(PROJECT_KEY)));
+  return project ? migrateProject(project) : project;
+};
 export const saveProject = project => {
   const validation = validateProject(project);
   if (!validation.ok) return Promise.reject(new Error(`Invalid project: ${validation.errors[0]}`));

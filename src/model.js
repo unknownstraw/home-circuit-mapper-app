@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const copy = value => structuredClone(value);
 const id = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`;
@@ -9,8 +9,36 @@ export function createProject(name = 'My Home') {
   return {
     schemaVersion: SCHEMA_VERSION,
     home: { id: id('home'), name: text(name) || 'My Home', address: '', notes: '', createdAt: now, updatedAt: now },
-    panels: [], circuits: [], boxes: [], cables: []
+    panels: [], circuits: [], rooms: [], boxes: [], devices: [], cables: []
   };
+}
+
+export function migrateProject(project) {
+  if (!project || typeof project !== 'object') throw new Error('Invalid project: Project must be an object.');
+  const next = copy(project);
+  if (next.schemaVersion === SCHEMA_VERSION) {
+    const validation = validateProject(next);
+    if (!validation.ok) throw new Error(`Invalid project: ${validation.errors[0]}`);
+    return next;
+  }
+  if (next.schemaVersion !== 2) throw new Error('Unsupported project schema.');
+  next.schemaVersion = SCHEMA_VERSION;
+  next.rooms = [];
+  next.devices = [];
+  next.boxes = (next.boxes || []).map(box => {
+    const legacyType = text(box.type);
+    if (legacyType || box.circuitId) {
+      next.devices.push({
+        id: id('device'), boxId: box.id, name: text(box.name) || 'Device',
+        type: legacyType || 'Unknown', section: 'Whole device', circuitId: box.circuitId || null,
+        controlledDeviceIds: [], notes: text(box.notes)
+      });
+    }
+    return { id: box.id, name: text(box.name) || 'Box', location: text(box.location), roomId: null, notes: text(box.notes) };
+  });
+  const validation = validateProject(next);
+  if (!validation.ok) throw new Error(`Invalid project: ${validation.errors[0]}`);
+  return next;
 }
 
 function touch(project) {
@@ -98,6 +126,7 @@ export function deleteCircuit(project, circuitId) {
   next.circuits = next.circuits.filter(item => item.id !== circuitId);
   for (const panel of next.panels) for (const breaker of panel.breakers) breaker.circuitIds = breaker.circuitIds.filter(value => value !== circuitId);
   for (const cable of next.cables) if (cable.circuitId === circuitId) cable.circuitId = null;
+  for (const device of next.devices) if (device.circuitId === circuitId) device.circuitId = null;
   return touch(next);
 }
 
@@ -158,7 +187,8 @@ export function deleteBreaker(project, panelId, breakerId) {
 
 export function addBox(project, input = {}) {
   const next = copy(project);
-  next.boxes.push({ id: id('box'), name: text(input.name) || `Box ${next.boxes.length + 1}`, type: text(input.type) || 'Unknown', location: text(input.location), circuitId: input.circuitId || null, notes: text(input.notes) });
+  if (input.roomId && !next.rooms.some(room => room.id === input.roomId)) throw new Error('Room was not found.');
+  next.boxes.push({ id: id('box'), name: text(input.name) || `Box ${next.boxes.length + 1}`, location: text(input.location), roomId: input.roomId || null, notes: text(input.notes) });
   return touch(next);
 }
 
@@ -166,15 +196,88 @@ export function updateBox(project, boxId, changes = {}) {
   const next = copy(project);
   const box = next.boxes.find(item => item.id === boxId);
   if (!box) throw new Error('Box was not found.');
-  for (const key of ['name', 'type', 'location', 'notes']) if (changes[key] !== undefined) box[key] = text(changes[key]);
-  if (changes.circuitId !== undefined) box.circuitId = changes.circuitId || null;
+  for (const key of ['name', 'location', 'notes']) if (changes[key] !== undefined) box[key] = text(changes[key]);
+  if (changes.roomId !== undefined) {
+    if (changes.roomId && !next.rooms.some(room => room.id === changes.roomId)) throw new Error('Room was not found.');
+    box.roomId = changes.roomId || null;
+  }
   return touch(next);
 }
 
 export function deleteBox(project, boxId) {
   const next = copy(project);
+  const removedDeviceIds = new Set(next.devices.filter(device => device.boxId === boxId).map(device => device.id));
   next.boxes = next.boxes.filter(item => item.id !== boxId);
+  next.devices = next.devices.filter(device => !removedDeviceIds.has(device.id));
+  for (const device of next.devices) device.controlledDeviceIds = device.controlledDeviceIds.filter(value => !removedDeviceIds.has(value));
   next.cables = next.cables.filter(item => item.fromBoxId !== boxId && item.toBoxId !== boxId);
+  return touch(next);
+}
+
+export function addRoom(project, input = {}) {
+  const next = copy(project);
+  next.rooms.push({ id: id('room'), name: text(input.name) || `Room ${next.rooms.length + 1}`, floor: text(input.floor), notes: text(input.notes) });
+  return touch(next);
+}
+
+export function updateRoom(project, roomId, changes = {}) {
+  const next = copy(project);
+  const room = next.rooms.find(item => item.id === roomId);
+  if (!room) throw new Error('Room was not found.');
+  for (const key of ['name', 'floor', 'notes']) if (changes[key] !== undefined) room[key] = text(changes[key]);
+  return touch(next);
+}
+
+export function deleteRoom(project, roomId) {
+  const next = copy(project);
+  next.rooms = next.rooms.filter(item => item.id !== roomId);
+  for (const box of next.boxes) if (box.roomId === roomId) box.roomId = null;
+  return touch(next);
+}
+
+function normalizeControlledDeviceIds(project, deviceId, values) {
+  const controlledDeviceIds = [...new Set((values || []).filter(Boolean))];
+  if (controlledDeviceIds.includes(deviceId)) throw new Error('A device cannot control itself.');
+  if (controlledDeviceIds.some(value => !project.devices.some(device => device.id === value))) throw new Error('A controlled device was not found.');
+  return controlledDeviceIds;
+}
+
+export function addDevice(project, input = {}) {
+  const next = copy(project);
+  if (!input.boxId || !next.boxes.some(box => box.id === input.boxId)) throw new Error('Device box was not found.');
+  if (input.circuitId && !next.circuits.some(circuit => circuit.id === input.circuitId)) throw new Error('Device circuit was not found.');
+  const deviceId = id('device');
+  next.devices.push({
+    id: deviceId, boxId: input.boxId, name: text(input.name) || `Device ${next.devices.length + 1}`,
+    type: text(input.type) || 'Unknown', section: text(input.section) || 'Whole device',
+    circuitId: input.circuitId || null,
+    controlledDeviceIds: normalizeControlledDeviceIds(next, deviceId, input.controlledDeviceIds),
+    notes: text(input.notes)
+  });
+  return touch(next);
+}
+
+export function updateDevice(project, deviceId, changes = {}) {
+  const next = copy(project);
+  const device = next.devices.find(item => item.id === deviceId);
+  if (!device) throw new Error('Device was not found.');
+  if (changes.boxId !== undefined) {
+    if (!next.boxes.some(box => box.id === changes.boxId)) throw new Error('Device box was not found.');
+    device.boxId = changes.boxId;
+  }
+  if (changes.circuitId !== undefined) {
+    if (changes.circuitId && !next.circuits.some(circuit => circuit.id === changes.circuitId)) throw new Error('Device circuit was not found.');
+    device.circuitId = changes.circuitId || null;
+  }
+  if (changes.controlledDeviceIds !== undefined) device.controlledDeviceIds = normalizeControlledDeviceIds(next, deviceId, changes.controlledDeviceIds);
+  for (const key of ['name', 'type', 'section', 'notes']) if (changes[key] !== undefined) device[key] = text(changes[key]);
+  return touch(next);
+}
+
+export function deleteDevice(project, deviceId) {
+  const next = copy(project);
+  next.devices = next.devices.filter(item => item.id !== deviceId);
+  for (const device of next.devices) device.controlledDeviceIds = device.controlledDeviceIds.filter(value => value !== deviceId);
   return touch(next);
 }
 
@@ -213,12 +316,22 @@ export function breakerForPosition(panel, position) {
   return panel.breakers.find(breaker => occupiedPositions(breaker).includes(Number(position))) || null;
 }
 
+export function breakerLocationsForCircuit(project, circuitId) {
+  const locations = [];
+  for (const panel of project.panels) for (const breaker of panel.breakers) {
+    if (breaker.circuitIds.includes(circuitId)) locations.push({
+      panelId: panel.id, panelName: panel.name, breakerId: breaker.id, positions: occupiedPositions(breaker)
+    });
+  }
+  return locations;
+}
+
 export function validateProject(project) {
   const errors = [];
   if (!project || typeof project !== 'object') return { ok: false, errors: ['Project must be an object.'] };
   if (project.schemaVersion !== SCHEMA_VERSION) errors.push('Unsupported project schema.');
   if (!project.home || typeof project.home.id !== 'string' || typeof project.home.name !== 'string') errors.push('Home record is missing.');
-  for (const key of ['panels', 'circuits', 'boxes', 'cables']) if (!Array.isArray(project[key])) errors.push(`${key} must be an array.`);
+  for (const key of ['panels', 'circuits', 'rooms', 'boxes', 'devices', 'cables']) if (!Array.isArray(project[key])) errors.push(`${key} must be an array.`);
   if (errors.length) return { ok: false, errors };
   const circuitIds = new Set(project.circuits.map(item => item.id));
   const panelIds = new Set(project.panels.map(item => item.id));
@@ -240,7 +353,19 @@ export function validateProject(project) {
     if (panel.parentPanelId && !panelIds.has(panel.parentPanelId)) errors.push(`Panel ${panel.id} has an invalid parent.`);
   }
   for (const circuit of project.circuits) if (!circuit.id || !Array.isArray(circuit.breakerIds) || circuit.breakerIds.some(value => !breakerIds.has(value))) errors.push(`Circuit ${circuit.id || ''} has an invalid breaker link.`);
+  const roomIds = new Set(project.rooms.map(item => item.id));
+  for (const room of project.rooms) if (!room.id || typeof room.name !== 'string') errors.push('Invalid room record.');
   const boxIds = new Set(project.boxes.map(item => item.id));
+  for (const box of project.boxes) {
+    if (!box.id || typeof box.name !== 'string') errors.push('Invalid box record.');
+    if (box.roomId && !roomIds.has(box.roomId)) errors.push(`Box ${box.id} has an invalid room link.`);
+  }
+  const deviceIds = new Set(project.devices.map(item => item.id));
+  for (const device of project.devices) {
+    if (!device.id || !boxIds.has(device.boxId) || !Array.isArray(device.controlledDeviceIds)) errors.push('Invalid device record.');
+    if (device.circuitId && !circuitIds.has(device.circuitId)) errors.push(`Device ${device.id} has an invalid circuit link.`);
+    if (device.controlledDeviceIds?.includes(device.id) || device.controlledDeviceIds?.some(value => !deviceIds.has(value))) errors.push(`Device ${device.id} has an invalid control link.`);
+  }
   for (const cable of project.cables) {
     if (!cable.id || !Array.isArray(cable.conductors)) errors.push('Invalid cable record.');
     if (cable.fromBoxId && !boxIds.has(cable.fromBoxId)) errors.push(`Cable ${cable.id} has an invalid start box.`);

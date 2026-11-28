@@ -1,4 +1,4 @@
-const CACHE = 'home-circuit-mapper-v2';
+const CACHE = 'home-circuit-mapper-v3';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './src/app.js', './src/model.js', './src/storage.js',
